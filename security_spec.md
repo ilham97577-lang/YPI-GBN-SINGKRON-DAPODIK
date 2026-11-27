@@ -1,0 +1,25 @@
+# Security Specification & Payload-First TDD — Portal Terpadu TKA Yayasan GBN
+
+## 1. Data Invariants
+1. **Default Deny Safety Net**: No collection outside `settings`, `subjects`, `questions`, `sessions`, `staff_accounts`, `superadmin_logs`, `dapodik_configs`, `dapodik_gtk`, `dapodik_siswa`, `dapodik_rombel`, `dapodik_sarpras`, `dapodik_api_keys`, `dapodik_secrets`, and `test/connection` may be read or written.
+2. **Verified Email & RBAC**: Staff operations require Google Auth with `email_verified == true`. Roles (`SUPER_ADMIN`, `ADMIN_SMKS`, `ADMIN_SMKS_UNIT`, `ADMIN_SMPS`, `ADMIN_SDS`, `OPERATOR_SMKS`, `OPERATOR_SMPS`, `OPERATOR_SDS`) are resolved solely from bootstrap emails or `staff_accounts/{emailDocId}` where `active == true`.
+3. **Unit Isolation & Edit-Only Operators**: Unit Admins/Operators (`SMKS`, `SMPS`, `SDS`) may only mutate `subjects`, `questions`, `sessions`, and `dapodik_*` records belonging to their assigned `unit`, including previously locked subjects and question banks. Unit Admins (`ADMIN_SMKS_UNIT`, `ADMIN_SMPS`, `ADMIN_SDS`) have full manage and delete/reset access for their assigned unit. All Operators (`OPERATOR_SMKS`, `OPERATOR_SMPS`, `OPERATOR_SDS`) and `ADMIN_SMKS` (Input Soal) have edit access (`create`/`update`/`soft-archive`) for their unit and are strictly blocked from permanent deletion of subjects, questions, sessions, or Dapodik records.
+4. **Master Gate on Questions**: Questions under `/subjects/{subjectId}/questions/{questionId}` can only be created/updated/deleted if the parent `/subjects/{subjectId}` exists and the staff member is authorized for that subject's `unit`.
+5. **Session Integrity & Terminal State Locking**: Students create sessions with `status == 'ongoing'` and `score == -1` referencing an existing `subjectId`. Once `status` transitions to `'submitted'` or `'timeout'`, unauthenticated students cannot modify the session again; only authorized staff for that `unit` may correct (`corrected`), accept (`accepted`), or delete it. Unit-scoped `list` queries on `sessions` are permitted for the public login-free PID Kontrol Ujian display (which censors ongoing scores).
+6. **PII Isolation & ALL SOURCE Protection**: Unauthenticated users and unit staff cannot list `staff_accounts`; only `SUPER_ADMIN` can list/write `staff_accounts`. All Dapodik collections (`dapodik_configs`, `dapodik_gtk`, `dapodik_siswa`, `dapodik_rombel`, `dapodik_sarpras`, `dapodik_api_keys`, `dapodik_secrets`) contain sensitive school/PII data (NIK, NUPTK, NISN, phone, email, API key hashes, encrypted WebService credentials) and strictly forbid unauthenticated or cross-unit `get`/`list`/`write` access. `dapodik_api_keys` stores only SHA-256 hashes and prefixes; `dapodik_secrets/{unitId}` forbids `list` queries and stores WebService URL and API Token exclusively as client-side AES-256-GCM + PBKDF2-SHA256 ciphertext (never plaintext tokens or passphrases). Backend `ALL SOURCE` and `/api/dapodik/*` proxy routes verify Firebase ID tokens and unit access, blocking SSRF to private/loopback/metadata addresses.
+7. **Immutable Audit Logs**: `superadmin_logs` can only be appended by authenticated staff and read by `SUPER_ADMIN`; updates and deletes are strictly forbidden.
+8. **Media URL Bounds**: Question and option images (`questionImageUrl`, `optionImages`) are stored as URLs/references (`<= 500` chars) pointing to validated image files (`/media/...` or HTTPS). Oversized raw base64 payloads inside Firestore question documents are blocked by `firestore.rules`.
+
+## 2. "Dirty Dozen" Attack Payloads (All Expected: PERMISSION_DENIED)
+1. **Unverified Email Spoofing**: Admin email with `email_verified: false` writing `settings/exam_config`.
+2. **Shadow Field Injection**: Creating a `Subject` with an extra ghost field `isVerified: true`.
+3. **Cross-Unit Escalation**: `ADMIN_SMPS` attempting to update or delete a `SMKS` or `SDS` subject or `dapodik_siswa` record.
+4. **Operator Delete Escalation**: `OPERATOR_SMPS` attempting to delete a `SMPS` subject, question, session, or `dapodik_gtk` record.
+5. **Resource Poisoning (Oversized ID)**: Creating a `subjects/{id}` or `dapodik_siswa/{id}` with a 200-character or invalid-character ID.
+6. **Orphan Question Creation**: Creating `/subjects/nonexistent_id/questions/q_1` when parent subject does not exist.
+7. **Timestamp Forgery**: Creating a `Question`, `ExamSession`, or `DapodikGtk` with client timestamp instead of `request.time`.
+8. **Student Score Tampering at Create**: Student creating a session with `status: 'submitted'` and `score: 100`.
+9. **Terminal State Bypass**: Student attempting to update `score` or `answers` after session `status` is `'submitted'`.
+10. **Staff Account Self-Promotion**: `OPERATOR_SMPS` attempting to update `staff_accounts` to grant themselves `SUPER_ADMIN`.
+11. **PII Scraping**: Unauthenticated user or `OPERATOR_SMPS` attempting to `list` `staff_accounts` or `dapodik_siswa` / `dapodik_gtk` across units.
+12. **Audit Log Tampering**: Any user (including Super Admin) attempting to `update` or `delete` a `superadmin_logs` document.

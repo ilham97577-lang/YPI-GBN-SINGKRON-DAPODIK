@@ -1,0 +1,778 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() <= 120;
+    }
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+    function isBootstrapAdmin() {
+      return isVerified() && userEmailLower() in [
+        'ernilcellstore@gmail.com',
+        'ilham.97577@admin.smk.belajar.id',
+        'ilhampholeank@gmail.com'
+      ];
+    }
+    function staffDocPath() {
+      return /databases/$(database)/documents/staff_accounts/$(userEmailLower().replace('[^a-z0-9]', '_'));
+    }
+    function hasActiveStaffDoc() {
+      return isVerified()
+        && exists(staffDocPath())
+        && get(staffDocPath()).data.active == true;
+    }
+    function staffRole() {
+      return get(staffDocPath()).data.role;
+    }
+    function staffUnit() {
+      return get(staffDocPath()).data.unit;
+    }
+    function isSuperAdmin() {
+      return isBootstrapAdmin() || (hasActiveStaffDoc() && staffRole() == 'SUPER_ADMIN');
+    }
+    function isValidUnit(u) {
+      return u is string && u in ['SMKS', 'SMPS', 'SDS'];
+    }
+    function canManageUnit(u) {
+      return isValidUnit(u) && (
+        isSuperAdmin() || (
+          hasActiveStaffDoc()
+          && staffUnit() == u
+          && staffRole() in ['ADMIN_SMKS', 'ADMIN_SMKS_UNIT', 'ADMIN_SMPS', 'ADMIN_SDS', 'OPERATOR_SMKS', 'OPERATOR_SMPS', 'OPERATOR_SDS']
+        )
+      );
+    }
+    function canDeleteUnit(u) {
+      return isValidUnit(u) && (
+        isSuperAdmin() || (
+          hasActiveStaffDoc()
+          && staffUnit() == u
+          && staffRole() in ['ADMIN_SMKS_UNIT', 'ADMIN_SMPS', 'ADMIN_SDS']
+        )
+      );
+    }
+
+    function isPatented(data) {
+      return ('patented' in data) && data.patented == true;
+    }
+    function hasValidPatentFields(data) {
+      return (!('patented' in data) || data.patented is bool)
+        && (!('patentedBy' in data) || (data.patentedBy is string && data.patentedBy.size() <= 128))
+        && (!('patentedAt' in data) || (data.patentedAt is number && data.patentedAt >= 0));
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'globalPracticeLocked', 'autoLockPracticeInExamWindow', 'examBrowserMode',
+          'maxViolations', 'unitLocks', 'unitPracticeLocked', 'unitExamBrowser',
+          'broadcastMessage', 'broadcastTarget', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'globalPracticeLocked', 'autoLockPracticeInExamWindow', 'examBrowserMode',
+          'maxViolations', 'unitLocks', 'unitPracticeLocked', 'unitExamBrowser',
+          'broadcastMessage', 'broadcastTarget',
+          'waNotifyEnabled', 'waNotifyNumber', 'waWebhookUrl', 'disabledFeatures',
+          'patentedBroadcast', 'patentedWaConfig', 'patentedGlobalPolicy',
+          'pgkScoringMode', 'bsScoringMode', 'classTargets',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.globalPracticeLocked is bool
+        && data.autoLockPracticeInExamWindow is bool
+        && data.examBrowserMode is bool
+        && data.maxViolations is int && data.maxViolations >= 0 && data.maxViolations <= 20
+        && data.unitLocks is map
+        && data.unitPracticeLocked is map
+        && data.unitExamBrowser is map
+        && data.broadcastMessage is string && data.broadcastMessage.size() <= 500
+        && data.broadcastTarget is string && data.broadcastTarget in ['ALL', 'SMKS', 'SMPS', 'SDS']
+        && (!('waNotifyEnabled' in data) || data.waNotifyEnabled is bool)
+        && (!('waNotifyNumber' in data) || (data.waNotifyNumber is string && data.waNotifyNumber.size() <= 30))
+        && (!('waWebhookUrl' in data) || (data.waWebhookUrl is string && data.waWebhookUrl.size() <= 300))
+        && (!('disabledFeatures' in data) || data.disabledFeatures is map)
+        && (!('patentedBroadcast' in data) || data.patentedBroadcast is bool)
+        && (!('patentedWaConfig' in data) || data.patentedWaConfig is bool)
+        && (!('patentedGlobalPolicy' in data) || data.patentedGlobalPolicy is bool)
+        && (!('pgkScoringMode' in data) || (data.pgkScoringMode is string && data.pgkScoringMode in ['full', 'partial', 'none']))
+        && (!('bsScoringMode' in data) || (data.bsScoringMode is string && data.bsScoringMode in ['proportional', 'all_or_nothing']))
+        && (!('classTargets' in data) || data.classTargets is map)
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll([
+          'unit', 'key', 'kelas', 'subject', 'teacherName', 'durationMin', 'kkm',
+          'questionCount', 'open', 'practiceLocked', 'extraMin', 'forced',
+          'forcedAt', 'shuffleQuestions', 'shuffleOptions', 'isCustom', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'key', 'kelas', 'subject', 'teacherName', 'durationMin', 'kkm',
+          'questionCount', 'open', 'practiceLocked', 'extraMin', 'forced',
+          'forcedAt', 'shuffleQuestions', 'shuffleOptions', 'isCustom',
+          'patented', 'patentedBy', 'patentedAt', 'updatedBy', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 200
+        && data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 20
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 140
+        && data.teacherName is string && data.teacherName.size() <= 120
+        && data.durationMin is int && data.durationMin >= 1 && data.durationMin <= 360
+        && data.kkm is int && data.kkm >= 0 && data.kkm <= 100
+        && data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 500
+        && data.open is bool
+        && data.practiceLocked is bool
+        && data.extraMin is int && data.extraMin >= 0 && data.extraMin <= 300
+        && data.forced is bool
+        && data.forcedAt is number && data.forcedAt >= 0
+        && data.shuffleQuestions is bool
+        && data.shuffleOptions is bool
+        && data.isCustom is bool
+        && hasValidPatentFields(data)
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidQuestion(data, subjectId) {
+      return data.keys().hasAll([
+          'subjectId', 'text', 'options', 'answer', 'order', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'subjectId', 'text', 'options', 'answer', 'order',
+          'questionType', 'correctAnswers', 'explanation',
+          'externalId', 'questionImageUrl', 'optionImages', 'weight', 'source',
+          'mediaSignature', 'questionHash',
+          'archived', 'archivedAt', 'archivedBy', 'canonicalQuestionId', 'archiveReason',
+          'patented', 'patentedBy', 'patentedAt', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.subjectId is string && data.subjectId == subjectId && isValidId(data.subjectId)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
+        && data.options[0] is string && data.options[0].size() <= 500
+        && data.options[1] is string && data.options[1].size() <= 500
+        && (data.options.size() < 3 || (data.options[2] is string && data.options[2].size() <= 500))
+        && (data.options.size() < 4 || (data.options[3] is string && data.options[3].size() <= 500))
+        && (data.options.size() < 5 || (data.options[4] is string && data.options[4].size() <= 500))
+        && (data.options.size() < 6 || (data.options[5] is string && data.options[5].size() <= 500))
+        && data.answer is int && data.answer >= 0 && data.answer < data.options.size()
+        && data.order is int && data.order >= 0 && data.order <= 1000
+        && (!('questionType' in data) || (data.questionType is string && data.questionType in ['pg', 'pg_kompleks', 'benar_salah']))
+        && (!('correctAnswers' in data) || (data.correctAnswers is list && data.correctAnswers.size() <= 6 && (data.correctAnswers.size() == 0 || data.correctAnswers[0] is int)))
+        && (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 2000))
+        && (!('externalId' in data) || (data.externalId is string && data.externalId.size() <= 64))
+        && (!('questionImageUrl' in data) || (data.questionImageUrl is string && data.questionImageUrl.size() <= 500))
+        && (!('optionImages' in data) || (
+          data.optionImages is list && data.optionImages.size() <= 6
+          && (data.optionImages.size() < 1 || (data.optionImages[0] is string && data.optionImages[0].size() <= 500))
+          && (data.optionImages.size() < 2 || (data.optionImages[1] is string && data.optionImages[1].size() <= 500))
+          && (data.optionImages.size() < 3 || (data.optionImages[2] is string && data.optionImages[2].size() <= 500))
+          && (data.optionImages.size() < 4 || (data.optionImages[3] is string && data.optionImages[3].size() <= 500))
+          && (data.optionImages.size() < 5 || (data.optionImages[4] is string && data.optionImages[4].size() <= 500))
+          && (data.optionImages.size() < 6 || (data.optionImages[5] is string && data.optionImages[5].size() <= 500))
+        ))
+        && (!('weight' in data) || (data.weight is number && data.weight >= 0 && data.weight <= 100))
+        && (!('source' in data) || (data.source is string && data.source.size() <= 200))
+        && (!('mediaSignature' in data) || (data.mediaSignature is string && data.mediaSignature.size() <= 300))
+        && (!('questionHash' in data) || (data.questionHash is string && data.questionHash.size() <= 128))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || (data.archivedAt is number && data.archivedAt >= 0))
+        && (!('archivedBy' in data) || (data.archivedBy is string && data.archivedBy.size() <= 128))
+        && (!('canonicalQuestionId' in data) || (data.canonicalQuestionId is string && data.canonicalQuestionId.size() <= 128))
+        && (!('archiveReason' in data) || (data.archiveReason is string && data.archiveReason.size() <= 200))
+        && hasValidPatentFields(data)
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSessionBase(data) {
+      return data.keys().hasAll([
+          'unit', 'studentUid', 'studentName', 'kelas', 'subjectId', 'subject', 'key',
+          'teacherName', 'practice', 'startedAt', 'endTime', 'baseDurationMs', 'extraMin',
+          'answers', 'doubts', 'status', 'lastSeen', 'score', 'correct', 'wrong', 'total',
+          'usedSec', 'autoSubmit', 'shuffleQuestions', 'shuffleOptions', 'violations',
+          'violationReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'studentUid', 'studentName', 'kelas', 'subjectId', 'subject', 'key',
+          'teacherName', 'practice', 'startedAt', 'endTime', 'baseDurationMs', 'extraMin',
+          'answers', 'doubts', 'status', 'lastSeen', 'score', 'correct', 'wrong', 'total',
+          'usedSec', 'autoSubmit', 'shuffleQuestions', 'shuffleOptions', 'violations',
+          'violationReason', 'corrected', 'correctedAt', 'correctionNote', 'accepted',
+          'acceptedAt', 'submittedAt', 'patented', 'patentedBy', 'patentedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && data.studentUid is string && data.studentUid.size() >= 8 && data.studentUid.size() <= 64 && data.studentUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 20
+        && data.subjectId is string && isValidId(data.subjectId)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 140
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 200
+        && data.teacherName is string && data.teacherName.size() <= 120
+        && data.practice is bool
+        && data.startedAt is number && data.startedAt > 0
+        && data.endTime is number && data.endTime >= data.startedAt
+        && data.baseDurationMs is number && data.baseDurationMs >= 60000
+        && data.extraMin is int && data.extraMin >= 0 && data.extraMin <= 300
+        && data.answers is map
+        && data.doubts is map
+        && data.status is string && data.status in ['ongoing', 'submitted', 'timeout']
+        && data.lastSeen is number && data.lastSeen >= 0
+        && data.score is int && data.score >= -1 && data.score <= 100
+        && data.correct is int && data.correct >= 0 && data.correct <= 500
+        && data.wrong is int && data.wrong >= 0 && data.wrong <= 500
+        && data.total is int && data.total >= 1 && data.total <= 500
+        && data.usedSec is int && data.usedSec >= 0 && data.usedSec <= 86400
+        && data.autoSubmit is bool
+        && data.shuffleQuestions is bool
+        && data.shuffleOptions is bool
+        && data.violations is int && data.violations >= 0 && data.violations <= 100
+        && data.violationReason is string && data.violationReason.size() <= 200
+        && (!('corrected' in data) || data.corrected is bool)
+        && (!('correctedAt' in data) || data.correctedAt is number)
+        && (!('correctionNote' in data) || (data.correctionNote is string && data.correctionNote.size() <= 200))
+        && (!('accepted' in data) || data.accepted is bool)
+        && (!('acceptedAt' in data) || data.acceptedAt is number)
+        && (!('submittedAt' in data) || data.submittedAt is number)
+        && hasValidPatentFields(data)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStaffAccount(data) {
+      return data.keys().hasAll([
+          'email', 'name', 'role', 'unit', 'active', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'name', 'role', 'unit', 'active',
+          'patented', 'patentedBy', 'patentedAt', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role is string && data.role in ['SUPER_ADMIN', 'ADMIN_SMKS', 'ADMIN_SMKS_UNIT', 'ADMIN_SMPS', 'ADMIN_SDS', 'OPERATOR_SMKS', 'OPERATOR_SMPS', 'OPERATOR_SDS']
+        && data.unit is string && data.unit in ['ALL', 'SMKS', 'SMPS', 'SDS']
+        && data.active is bool
+        && hasValidPatentFields(data)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminLog(data) {
+      return data.keys().hasAll(['actor', 'unit', 'action', 'detail', 'createdAt'])
+        && data.keys().hasOnly(['actor', 'unit', 'action', 'detail', 'createdAt'])
+        && data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 128
+        && data.unit is string && data.unit in ['ALL', 'SMKS', 'SMPS', 'SDS']
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.detail is string && data.detail.size() <= 300
+        && data.createdAt == request.time;
+    }
+
+    function isValidDapodikConfig(data, unitId) {
+      return data.keys().hasAll([
+          'unit', 'npsn', 'schoolName', 'webServiceUrl', 'semesterId',
+          'lastSyncAt', 'lastSyncMode', 'lastSyncBy', 'lastSyncMessage',
+          'counts', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'npsn', 'schoolName', 'webServiceUrl', 'semesterId',
+          'lastSyncAt', 'lastSyncMode', 'lastSyncBy', 'lastSyncMessage',
+          'counts', 'updatedBy', 'updatedAt'
+        ])
+        && isValidUnit(data.unit) && data.unit == unitId
+        && data.npsn is string && data.npsn.size() <= 16
+        && data.schoolName is string && data.schoolName.size() <= 140
+        && data.webServiceUrl is string && data.webServiceUrl.size() <= 300
+        && data.semesterId is string && data.semesterId.size() <= 16
+        && data.lastSyncAt is number && data.lastSyncAt >= 0
+        && data.lastSyncMode is string && data.lastSyncMode in ['webservice', 'file', 'manual', 'none']
+        && data.lastSyncBy is string && data.lastSyncBy.size() <= 128
+        && data.lastSyncMessage is string && data.lastSyncMessage.size() <= 300
+        && data.counts is map
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDapodikGtk(data) {
+      return data.keys().hasAll([
+          'unit', 'externalId', 'nama', 'nuptk', 'nip', 'nik', 'jenisKelamin',
+          'tempatLahir', 'tanggalLahir', 'jenisPtk', 'jabatan', 'statusKepegawaian',
+          'pendidikanTerakhir', 'email', 'noHp', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'externalId', 'nama', 'nuptk', 'nip', 'nik', 'jenisKelamin',
+          'tempatLahir', 'tanggalLahir', 'jenisPtk', 'jabatan', 'statusKepegawaian',
+          'pendidikanTerakhir', 'email', 'noHp', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && isValidId(data.externalId)
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 140
+        && data.nuptk is string && data.nuptk.size() <= 32
+        && data.nip is string && data.nip.size() <= 32
+        && data.nik is string && data.nik.size() <= 32
+        && data.jenisKelamin is string && data.jenisKelamin.size() <= 16
+        && data.tempatLahir is string && data.tempatLahir.size() <= 80
+        && data.tanggalLahir is string && data.tanggalLahir.size() <= 32
+        && data.jenisPtk is string && data.jenisPtk.size() <= 100
+        && data.jabatan is string && data.jabatan.size() <= 120
+        && data.statusKepegawaian is string && data.statusKepegawaian.size() <= 80
+        && data.pendidikanTerakhir is string && data.pendidikanTerakhir.size() <= 60
+        && data.email is string && data.email.size() <= 120
+        && data.noHp is string && data.noHp.size() <= 32
+        && data.syncedAt is number && data.syncedAt >= 0
+        && data.syncSource is string && data.syncSource in ['webservice', 'excel', 'json', 'manual']
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDapodikSiswa(data) {
+      return data.keys().hasAll([
+          'unit', 'externalId', 'nama', 'nisn', 'nipd', 'nik', 'jenisKelamin',
+          'tempatLahir', 'tanggalLahir', 'agama', 'namaRombel', 'tingkat', 'rombelId',
+          'namaAyah', 'namaIbu', 'statusSiswa', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'externalId', 'nama', 'nisn', 'nipd', 'nik', 'jenisKelamin',
+          'tempatLahir', 'tanggalLahir', 'agama', 'namaRombel', 'tingkat', 'rombelId',
+          'namaAyah', 'namaIbu', 'statusSiswa', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && isValidId(data.externalId)
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 140
+        && data.nisn is string && data.nisn.size() <= 32
+        && data.nipd is string && data.nipd.size() <= 32
+        && data.nik is string && data.nik.size() <= 32
+        && data.jenisKelamin is string && data.jenisKelamin.size() <= 16
+        && data.tempatLahir is string && data.tempatLahir.size() <= 80
+        && data.tanggalLahir is string && data.tanggalLahir.size() <= 32
+        && data.agama is string && data.agama.size() <= 40
+        && data.namaRombel is string && data.namaRombel.size() <= 80
+        && data.tingkat is string && data.tingkat.size() <= 24
+        && data.rombelId is string && data.rombelId.size() <= 128
+        && data.namaAyah is string && data.namaAyah.size() <= 120
+        && data.namaIbu is string && data.namaIbu.size() <= 120
+        && data.statusSiswa is string && data.statusSiswa.size() <= 40
+        && data.syncedAt is number && data.syncedAt >= 0
+        && data.syncSource is string && data.syncSource in ['webservice', 'excel', 'json', 'manual']
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDapodikRombel(data) {
+      return data.keys().hasAll([
+          'unit', 'externalId', 'nama', 'tingkat', 'semesterId', 'jenisRombel',
+          'kurikulum', 'waliKelas', 'jurusan', 'ruang', 'jumlahSiswa',
+          'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'externalId', 'nama', 'tingkat', 'semesterId', 'jenisRombel',
+          'kurikulum', 'waliKelas', 'jurusan', 'ruang', 'jumlahSiswa',
+          'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && isValidId(data.externalId)
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100
+        && data.tingkat is string && data.tingkat.size() <= 24
+        && data.semesterId is string && data.semesterId.size() <= 16
+        && data.jenisRombel is string && data.jenisRombel.size() <= 80
+        && data.kurikulum is string && data.kurikulum.size() <= 120
+        && data.waliKelas is string && data.waliKelas.size() <= 140
+        && data.jurusan is string && data.jurusan.size() <= 120
+        && data.ruang is string && data.ruang.size() <= 100
+        && data.jumlahSiswa is int && data.jumlahSiswa >= 0 && data.jumlahSiswa <= 1000
+        && data.syncedAt is number && data.syncedAt >= 0
+        && data.syncSource is string && data.syncSource in ['webservice', 'excel', 'json', 'manual']
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDapodikSarpras(data) {
+      return data.keys().hasAll([
+          'unit', 'externalId', 'kategori', 'nama', 'jenis', 'kode', 'ruangLokasi',
+          'jumlah', 'jumlahLayak', 'jumlahRusak', 'luasM2', 'kondisi', 'kepemilikan',
+          'keterangan', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'externalId', 'kategori', 'nama', 'jenis', 'kode', 'ruangLokasi',
+          'jumlah', 'jumlahLayak', 'jumlahRusak', 'luasM2', 'kondisi', 'kepemilikan',
+          'keterangan', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && isValidId(data.externalId)
+        && data.kategori is string && data.kategori in ['Prasarana', 'Sarana']
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 140
+        && data.jenis is string && data.jenis.size() <= 120
+        && data.kode is string && data.kode.size() <= 64
+        && data.ruangLokasi is string && data.ruangLokasi.size() <= 120
+        && data.jumlah is int && data.jumlah >= 0 && data.jumlah <= 100000
+        && data.jumlahLayak is int && data.jumlahLayak >= 0 && data.jumlahLayak <= 100000
+        && data.jumlahRusak is int && data.jumlahRusak >= 0 && data.jumlahRusak <= 100000
+        && data.luasM2 is number && data.luasM2 >= 0 && data.luasM2 <= 1000000
+        && data.kondisi is string && data.kondisi.size() <= 60
+        && data.kepemilikan is string && data.kepemilikan.size() <= 80
+        && data.keterangan is string && data.keterangan.size() <= 300
+        && data.syncedAt is number && data.syncedAt >= 0
+        && data.syncSource is string && data.syncSource in ['webservice', 'excel', 'json', 'manual']
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDapodikApiKey(data) {
+      return data.keys().hasAll([
+          'unit', 'label', 'keyPrefix', 'keyHash', 'active',
+          'lastUsedAt', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'label', 'keyPrefix', 'keyHash', 'active',
+          'lastUsedAt', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidUnit(data.unit)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && data.keyPrefix is string && data.keyPrefix.size() >= 6 && data.keyPrefix.size() <= 32
+        && data.keyHash is string && data.keyHash.size() == 64 && data.keyHash.matches('^[a-f0-9]{64}$')
+        && data.active is bool
+        && data.lastUsedAt is number && data.lastUsedAt >= 0
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDapodikSecret(data, unitId) {
+      return data.keys().hasAll([
+          'unit', 'alg', 'kdf', 'iterations', 'salt', 'urlIv', 'encryptedUrl',
+          'tokenIv', 'encryptedToken', 'urlHint', 'tokenPrefix', 'npsn',
+          'semesterId', 'configured', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unit', 'alg', 'kdf', 'iterations', 'salt', 'urlIv', 'encryptedUrl',
+          'tokenIv', 'encryptedToken', 'urlHint', 'tokenPrefix', 'npsn',
+          'semesterId', 'configured', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidUnit(data.unit) && data.unit == unitId
+        && data.alg is string && data.alg == 'AES-256-GCM' && data.alg.size() <= 32
+        && data.kdf is string && data.kdf == 'PBKDF2-SHA256' && data.kdf.size() <= 32
+        && data.iterations is int && data.iterations >= 100000 && data.iterations <= 1000000
+        && data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 64
+        && data.urlIv is string && data.urlIv.size() >= 12 && data.urlIv.size() <= 48
+        && data.encryptedUrl is string && data.encryptedUrl.size() >= 1 && data.encryptedUrl.size() <= 1000
+        && data.tokenIv is string && data.tokenIv.size() >= 12 && data.tokenIv.size() <= 48
+        && data.encryptedToken is string && data.encryptedToken.size() >= 1 && data.encryptedToken.size() <= 1000
+        && data.urlHint is string && data.urlHint.size() <= 120
+        && data.tokenPrefix is string && data.tokenPrefix.size() <= 24
+        && data.npsn is string && data.npsn.size() <= 16
+        && data.semesterId is string && data.semesterId.size() <= 16
+        && data.configured is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // 4. Collection Rules
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'exam_config';
+      allow list: if false;
+      allow create: if isValidId(settingId)
+        && settingId == 'exam_config'
+        && isSuperAdmin()
+        && isValidSettings(incoming());
+      allow update: if isValidId(settingId)
+        && settingId == 'exam_config'
+        && isSuperAdmin()
+        && isValidSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId);
+      allow list: if isValidUnit(existing().unit);
+      allow create: if isValidId(subjectId)
+        && isValidSubject(incoming())
+        && canManageUnit(incoming().unit);
+      allow update: if isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().unit == existing().unit
+        && incoming().key == existing().key
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'teacherName', 'durationMin', 'kkm', 'questionCount', 'open',
+          'practiceLocked', 'extraMin', 'forced', 'forcedAt',
+          'shuffleQuestions', 'shuffleOptions', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(subjectId)
+        && canDeleteUnit(existing().unit);
+
+      match /questions/{questionId} {
+        allow get: if isValidId(subjectId) && isValidId(questionId);
+        allow list: if isValidId(subjectId) && existing().subjectId == subjectId;
+        allow create: if isValidId(subjectId) && isValidId(questionId)
+          && isValidQuestion(incoming(), subjectId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/subjects/$(subjectId))
+          && canManageUnit(get(/databases/$(database)/documents/subjects/$(subjectId)).data.unit);
+        allow update: if isValidId(subjectId) && isValidId(questionId)
+          && isValidQuestion(incoming(), subjectId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().subjectId == existing().subjectId
+          && exists(/databases/$(database)/documents/subjects/$(subjectId))
+          && canManageUnit(get(/databases/$(database)/documents/subjects/$(subjectId)).data.unit)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'text', 'options', 'answer', 'order',
+            'questionType', 'correctAnswers', 'explanation',
+            'externalId', 'questionImageUrl', 'optionImages', 'weight', 'source',
+            'mediaSignature', 'questionHash',
+            'archived', 'archivedAt', 'archivedBy', 'canonicalQuestionId', 'archiveReason',
+            'updatedBy', 'updatedAt'
+          ]);
+        allow delete: if isValidId(subjectId) && isValidId(questionId)
+          && exists(/databases/$(database)/documents/subjects/$(subjectId))
+          && canDeleteUnit(get(/databases/$(database)/documents/subjects/$(subjectId)).data.unit);
+      }
+    }
+
+    match /sessions/{sessionId} {
+      allow get: if isValidId(sessionId);
+      allow list: if isValidUnit(existing().unit);
+      allow create: if isValidId(sessionId)
+        && isValidSessionBase(incoming())
+        && incoming().status == 'ongoing'
+        && incoming().score == -1
+        && !isPatented(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+      allow update: if isValidId(sessionId)
+        && isValidSessionBase(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().unit == existing().unit
+        && incoming().studentUid == existing().studentUid
+        && incoming().subjectId == existing().subjectId
+        && (
+          // Action 1: Staff Correction / Acceptance / Reset Violation
+          (
+            canManageUnit(existing().unit)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'answers', 'status', 'submittedAt', 'lastSeen', 'score', 'correct',
+              'wrong', 'total', 'usedSec', 'autoSubmit', 'corrected', 'correctedAt',
+              'correctionNote', 'accepted', 'acceptedAt', 'violations', 'violationReason',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Student Progress & Submission (blocked once terminal)
+          (
+            existing().status == 'ongoing'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'answers', 'doubts', 'lastSeen', 'endTime', 'extraMin', 'status',
+              'submittedAt', 'score', 'correct', 'wrong', 'total', 'usedSec',
+              'autoSubmit', 'violations', 'violationReason', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(sessionId)
+        && canDeleteUnit(existing().unit);
+    }
+
+    match /staff_accounts/{accountId} {
+      allow get: if isValidId(accountId) && (
+        isSuperAdmin() || (
+          isVerified() && (
+            accountId == userEmailLower().replace('[^a-z0-9]', '_') ||
+            (resource != null && existing().email == userEmailLower())
+          )
+        )
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(accountId)
+        && isSuperAdmin()
+        && isValidStaffAccount(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(accountId)
+        && isSuperAdmin()
+        && isValidStaffAccount(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && (!isPatented(existing()) || isPatented(incoming()))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'unit', 'active', 'patented', 'patentedBy', 'patentedAt', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(accountId) && isSuperAdmin();
+    }
+
+    match /superadmin_logs/{logId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(logId)
+        && isValidAdminLog(incoming())
+        && (incoming().unit == 'ALL' ? isSuperAdmin() : canManageUnit(incoming().unit));
+      allow update, delete: if false;
+    }
+
+    match /dapodik_configs/{unitId} {
+      allow get: if isValidId(unitId) && isValidUnit(unitId) && canManageUnit(unitId);
+      allow list: if isValidUnit(existing().unit) && canManageUnit(existing().unit);
+      allow create: if isValidId(unitId)
+        && isValidUnit(unitId)
+        && isValidDapodikConfig(incoming(), unitId)
+        && canManageUnit(unitId);
+      allow update: if isValidId(unitId)
+        && isValidUnit(unitId)
+        && isValidDapodikConfig(incoming(), unitId)
+        && incoming().unit == existing().unit
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'npsn', 'schoolName', 'webServiceUrl', 'semesterId',
+          'lastSyncAt', 'lastSyncMode', 'lastSyncBy', 'lastSyncMessage',
+          'counts', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(unitId) && isValidUnit(unitId) && isSuperAdmin();
+    }
+
+    match /dapodik_gtk/{recordId} {
+      allow get: if isValidId(recordId) && canManageUnit(existing().unit);
+      allow list: if isValidUnit(existing().unit) && canManageUnit(existing().unit);
+      allow create: if isValidId(recordId)
+        && isValidDapodikGtk(incoming())
+        && canManageUnit(incoming().unit);
+      allow update: if isValidId(recordId)
+        && isValidDapodikGtk(incoming())
+        && incoming().unit == existing().unit
+        && incoming().externalId == existing().externalId
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'nuptk', 'nip', 'nik', 'jenisKelamin',
+          'tempatLahir', 'tanggalLahir', 'jenisPtk', 'jabatan', 'statusKepegawaian',
+          'pendidikanTerakhir', 'email', 'noHp', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(recordId) && canDeleteUnit(existing().unit);
+    }
+
+    match /dapodik_siswa/{recordId} {
+      allow get: if isValidId(recordId) && canManageUnit(existing().unit);
+      allow list: if isValidUnit(existing().unit) && canManageUnit(existing().unit);
+      allow create: if isValidId(recordId)
+        && isValidDapodikSiswa(incoming())
+        && canManageUnit(incoming().unit);
+      allow update: if isValidId(recordId)
+        && isValidDapodikSiswa(incoming())
+        && incoming().unit == existing().unit
+        && incoming().externalId == existing().externalId
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'nisn', 'nipd', 'nik', 'jenisKelamin',
+          'tempatLahir', 'tanggalLahir', 'agama', 'namaRombel', 'tingkat', 'rombelId',
+          'namaAyah', 'namaIbu', 'statusSiswa', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(recordId) && canDeleteUnit(existing().unit);
+    }
+
+    match /dapodik_rombel/{recordId} {
+      allow get: if isValidId(recordId) && canManageUnit(existing().unit);
+      allow list: if isValidUnit(existing().unit) && canManageUnit(existing().unit);
+      allow create: if isValidId(recordId)
+        && isValidDapodikRombel(incoming())
+        && canManageUnit(incoming().unit);
+      allow update: if isValidId(recordId)
+        && isValidDapodikRombel(incoming())
+        && incoming().unit == existing().unit
+        && incoming().externalId == existing().externalId
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'tingkat', 'semesterId', 'jenisRombel',
+          'kurikulum', 'waliKelas', 'jurusan', 'ruang', 'jumlahSiswa',
+          'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(recordId) && canDeleteUnit(existing().unit);
+    }
+
+    match /dapodik_sarpras/{recordId} {
+      allow get: if isValidId(recordId) && canManageUnit(existing().unit);
+      allow list: if isValidUnit(existing().unit) && canManageUnit(existing().unit);
+      allow create: if isValidId(recordId)
+        && isValidDapodikSarpras(incoming())
+        && canManageUnit(incoming().unit);
+      allow update: if isValidId(recordId)
+        && isValidDapodikSarpras(incoming())
+        && incoming().unit == existing().unit
+        && incoming().externalId == existing().externalId
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kategori', 'nama', 'jenis', 'kode', 'ruangLokasi',
+          'jumlah', 'jumlahLayak', 'jumlahRusak', 'luasM2', 'kondisi', 'kepemilikan',
+          'keterangan', 'syncedAt', 'syncSource', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(recordId) && canDeleteUnit(existing().unit);
+    }
+
+    match /dapodik_api_keys/{keyId} {
+      allow get: if isValidId(keyId) && canManageUnit(existing().unit);
+      allow list: if isValidUnit(existing().unit) && canManageUnit(existing().unit);
+      allow create: if isValidId(keyId)
+        && isValidDapodikApiKey(incoming())
+        && incoming().createdAt == request.time
+        && canManageUnit(incoming().unit);
+      allow update: if isValidId(keyId)
+        && isValidDapodikApiKey(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().unit == existing().unit
+        && incoming().keyPrefix == existing().keyPrefix
+        && incoming().keyHash == existing().keyHash
+        && incoming().createdBy == existing().createdBy
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'active', 'lastUsedAt', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(keyId) && canDeleteUnit(existing().unit);
+    }
+
+    match /dapodik_secrets/{unitId} {
+      allow get: if isValidId(unitId) && isValidUnit(unitId) && canManageUnit(unitId);
+      allow list: if false;
+      allow create: if isValidId(unitId)
+        && isValidUnit(unitId)
+        && isValidDapodikSecret(incoming(), unitId)
+        && incoming().createdAt == request.time
+        && canManageUnit(unitId);
+      allow update: if isValidId(unitId)
+        && isValidUnit(unitId)
+        && isValidDapodikSecret(incoming(), unitId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().unit == existing().unit
+        && incoming().createdBy == existing().createdBy
+        && canManageUnit(existing().unit)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'alg', 'kdf', 'iterations', 'salt', 'urlIv', 'encryptedUrl',
+          'tokenIv', 'encryptedToken', 'urlHint', 'tokenPrefix',
+          'npsn', 'semesterId', 'configured', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(unitId)
+        && isValidUnit(unitId)
+        && canDeleteUnit(existing().unit);
+    }
+  }
+}

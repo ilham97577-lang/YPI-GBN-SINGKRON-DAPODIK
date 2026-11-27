@@ -1,0 +1,50 @@
+{
+  "builtAt": "2026-11-26T16:37:49.218Z",
+  "files": [
+    {
+      "key": "portal_siswa",
+      "filename": "portal_siswa_tka.html",
+      "title": "Portal Siswa Mandiri — Yayasan Giat Bangun Negeri",
+      "isolated": true,
+      "sizeBytes": 3741692,
+      "sha256": "5f462bba3a155b7d663e24bb2bcb334ca1e55ff32542d11e99ba964a0300d201",
+      "updatedAt": "2026-11-26T16:37:49.218Z"
+    },
+    {
+      "key": "kontrol_ujian",
+      "filename": "kontrol_ujian_pid_tka.html",
+      "title": "Layar Kontrol via PID — Yayasan Giat Bangun Negeri",
+      "isolated": true,
+      "sizeBytes": 3741694,
+      "sha256": "2d24afb2721261457b0f32a247fdb422eb8173c17e72f280c070ff36f3d5424f",
+      "updatedAt": "2026-11-26T16:37:49.218Z"
+    },
+    {
+      "key": "panel_guru",
+      "filename": "panel_guru_tka.html",
+      "title": "Panel Guru TKA — Yayasan Giat Bangun Negeri",
+      "isolated": false,
+      "sizeBytes": 3741685,
+      "sha256": "3f728e78f3613735c977d4c41b57206a5a29ac402c6c4c2631d4ca2585732867",
+      "updatedAt": "2026-11-26T16:37:49.218Z"
+    },
+    {
+      "key": "super_admin",
+      "filename": "super_admin_tka.html",
+      "title": "Super Admin Portal TKA — Yayasan Giat Bangun Negeri",
+      "isolated": false,
+      "sizeBytes": 3741694,
+      "sha256": "d2673aa977007934946396a1533c4c25d2267024b22b660e540c1ccdf1da6838",
+      "updatedAt": "2026-11-26T16:37:49.218Z"
+    },
+    {
+      "key": "all",
+      "filename": "yayasan_gbn_tka_semua_tab.html",
+      "title": "Portal Terpadu TKA — Yayasan Giat Bangun Negeri",
+      "isolated": false,
+      "sizeBytes": 3741690,
+      "sha256": "88217a766594a9013c6cb6a04bac6044c12421cbdd97bab6b9c7f908c27d912c",
+      "updatedAt": "2026-11-26T16:37:49.218Z"
+    }
+  ]
+}

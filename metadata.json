@@ -1,0 +1,8 @@
+{
+  "name": "Remix Portal Terpadu TKA — Yayasan Giat Bangun Negeri",
+  "description": "Portal Terpadu Ujian Semester (TKA) untuk SMKS, SMPS, dan SDS Yayasan Giat Bangun Negeri dengan sinkronisasi Firebase real-time, dukungan multi-perangkat, dan kompatibilitas lintas peramban.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
